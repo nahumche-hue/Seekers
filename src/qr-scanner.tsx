@@ -13,14 +13,14 @@ function extractGameCode(text: string): string | null {
     const code = url.searchParams.get('code')
     if (code) {
       const normalized = code.trim().toUpperCase()
-      if (/^[A-Z0-9]{6}$/.test(normalized)) return normalized
+      if (/^\d{6}$/.test(normalized)) return normalized
     }
   } catch {
     // Continue with the raw text for manually generated QR codes.
   }
 
   const code = trimmed.toUpperCase()
-  return /^[A-Z0-9]{6}$/.test(code) ? code : null
+  return /^\d{6}$/.test(code) ? code : null
 }
 
 export function QrScanner({ onScan, onError }: QrScannerProps) {

@@ -162,9 +162,10 @@ function App() {
     setError('')
     setLoading(true)
     try {
+      const locationPromise = readCurrentPosition()
       await ensureAuth()
       await requestOrientationPermission()
-      const center = await readCurrentPosition()
+      const center = await locationPromise
       if (!center) throw new Error('Location consent is required to create a game')
       const result = await invoke<{ game: Game; player: Player }>('game-action', {
         action: 'create',
@@ -189,13 +190,14 @@ function App() {
     setError('')
     setLoading(true)
     try {
+      const locationPromise = readCurrentPosition()
       await ensureAuth()
       await requestOrientationPermission()
-      const location = await readCurrentPosition()
+      const location = await locationPromise
       if (!location) throw new Error('Location consent is required to join')
       const result = await invoke<{ game: Game; player: Player }>('game-action', {
         action: 'join',
-        code: code.trim().toUpperCase(),
+        code: code.trim(),
         display_name: name.trim() || 'Player'
       })
       setGame(result.game)
@@ -212,7 +214,7 @@ function App() {
   function createDemoGame() {
     const demoGame: Game = {
       id: 'demo',
-      code: 'DEMO42',
+      code: '123456',
       status: 'lobby',
       duration_seconds: duration * 60,
       lobby_started_at: new Date().toISOString(),
@@ -241,8 +243,8 @@ function App() {
   }
 
   function joinDemoGame() {
-    if (code.trim().toUpperCase() !== 'DEMO42') {
-      setError('Local demo uses code DEMO42.')
+    if (code.trim() !== '123456') {
+      setError('Local demo uses code 123456.')
       return
     }
     createDemoGame()
@@ -504,7 +506,7 @@ function App() {
           }}
           onError={(message) => setError(message)}
         />
-        <label>Game number<input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} maxLength={6} inputMode="text" autoCapitalize="characters" /></label>
+        <label>Game number<input value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} maxLength={6} inputMode="numeric" pattern="[0-9]*" /></label>
         <label>Player name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={24} /></label>
         <div className="notice"><strong>Location consent</strong><span>Location is used to validate tags and safe-zone status. You can deny and leave without joining.</span></div>
         <button className="primary" disabled={loading} onClick={() => {
@@ -512,7 +514,7 @@ function App() {
           if (supabaseConfigured) void joinServerGame()
           else joinDemoGame()
         }}>{loading ? 'Joining…' : 'Join game'}</button>
-        {!supabaseConfigured && <p className="muted">Local demo code: DEMO42</p>}
+        {!supabaseConfigured && <p className="muted">Local demo code: 123456</p>}
       </main>
     )
     if (screen === 'lobby' && game) return (
