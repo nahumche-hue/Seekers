@@ -1,0 +1,2 @@
+-- The app's local demo mode needs no database seed.
+-- For real multiplayer, apply migrations and deploy the game-action function.

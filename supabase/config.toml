@@ -1,0 +1,4 @@
+project_id = "boundary-tag"
+
+[functions.game-action]
+verify_jwt = true
