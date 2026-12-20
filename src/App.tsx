@@ -22,7 +22,7 @@ import {
 
 interface ApiResult<T> {
   data?: T
-  error?: { message?: string; context?: Response }
+  error?: { name?: string; message?: string; context?: unknown }
 }
 
 function App() {
@@ -277,15 +277,21 @@ function App() {
       }
 
       let message = result.error.message ?? 'Server request failed'
-      if (result.error.context) {
+      const context = result.error.context
+      if (context && typeof context === 'object' && 'clone' in context &&
+          typeof context.clone === 'function') {
         try {
-          const responseBody = await result.error.context.clone().json() as { error?: unknown }
+          const responseBody = await context.clone().json() as { error?: unknown }
           if (typeof responseBody.error === 'string') message = responseBody.error
         } catch (caught) {
           if (!(caught instanceof SyntaxError)) throw caught
         }
       }
-      const transient = (result.error.context?.status ?? 0) >= 500 ||
+      const status = context && typeof context === 'object' && 'status' in context &&
+        typeof context.status === 'number' ? context.status : 0
+      const transient = result.error.name === 'FunctionsFetchError' ||
+        result.error.name === 'FunctionsRelayError' ||
+        status >= 500 ||
         /fetch|network|offline|timed? out|temporarily unavailable/i.test(message)
       if (attempt < 2 && transient) {
         await new Promise((resolve) => window.setTimeout(resolve, 300 * 2 ** attempt))
