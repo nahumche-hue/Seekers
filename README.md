@@ -12,14 +12,15 @@ copy .env.example .env.local
 npm run dev
 ```
 
-Open the displayed localhost URL on a phone or desktop. If Supabase variables are absent, the app opens in **LOCAL DEMO — NOT SERVER CONFIRMED** mode. Demo code: `DEMO42`. Demo behavior is intentionally local and cannot be treated as real multiplayer.
+Open the displayed localhost URL on a phone or desktop. If Supabase variables are absent, the app opens in **LOCAL DEMO — NOT SERVER CONFIRMED** mode. Demo code: `123456`. Demo behavior is intentionally local and cannot be treated as real multiplayer.
 
 For real multiplayer:
 
 1. Create a Supabase project.
 2. In Authentication, enable Anonymous sign-ins.
 3. Copy the project URL and anon key into `.env.local`.
-4. Apply `supabase/migrations/202612200001_init.sql` in the Supabase SQL editor.
+4. Apply `supabase/migrations/202612200001_init.sql` and
+   `supabase/migrations/202612200002_restrict_anonymous.sql` in the Supabase SQL editor.
 5. Install Supabase CLI and deploy:
 
 ```powershell
