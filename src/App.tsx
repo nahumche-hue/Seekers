@@ -73,6 +73,14 @@ function App() {
   }, [game, mode])
 
   useEffect(() => {
+    if (!game || mode !== 'server' || screen !== 'lobby' || !supabase) return
+    const refresh = () => { void refreshPlayers(game.id) }
+    refresh()
+    const interval = window.setInterval(refresh, 3_000)
+    return () => window.clearInterval(interval)
+  }, [game, mode, screen])
+
+  useEffect(() => {
     if (game?.status === 'finished') setScreen('over')
     if (player?.status === 'eliminated') setScreen('over')
   }, [game?.status, player?.status])
@@ -215,6 +223,7 @@ function App() {
     const demoGame: Game = {
       id: 'demo',
       code: '123456',
+      creator_id: 'demo-user',
       status: 'lobby',
       duration_seconds: duration * 60,
       lobby_started_at: new Date().toISOString(),
@@ -229,6 +238,7 @@ function App() {
     const demoPlayer: Player = {
       id: 'demo-player',
       game_id: 'demo',
+      user_id: 'demo-user',
       display_name: name.trim() || 'Demo player',
       status: 'active',
       hits: 0,
@@ -255,6 +265,10 @@ function App() {
     if (mode === 'demo') {
       setGame({ ...game, status: 'active', started_at: new Date().toISOString() })
       setScreen('play')
+      return
+    }
+    if (game.creator_id !== player?.user_id) {
+      setError('Only the creator can start the game')
       return
     }
     if (players.length < 2) {
@@ -289,6 +303,10 @@ function App() {
       } else {
         setGame({ ...game, lobby_paused: true, lobby_paused_at: new Date().toISOString() })
       }
+      return
+    }
+    if (game.creator_id !== player?.user_id) {
+      setError('Only the creator can pause the lobby')
       return
     }
     setLoading(true)
@@ -455,6 +473,7 @@ function App() {
       })
   }, [game, lobbySeconds, mode, players.length, screen])
   const activePlayers = players.filter((item) => item.status === 'active').length
+  const isCreator = Boolean(game && player && game.creator_id === player.user_id)
   const elapsed = game?.started_at ? Math.floor((now - new Date(game.started_at).getTime()) / 1000) : 0
   const radiusNow = game ? safeZoneRadius(game.initial_radius_m, elapsed, game.duration_seconds, activePlayers || 1) : 0
   const safe = position ? Math.sqrt(
@@ -532,11 +551,11 @@ function App() {
         <p className="muted">Other players can open the app, choose <strong>Join by game number</strong>, and enter <strong>{game.code}</strong>.</p>
         <div className="notice"><strong>Before playing</strong><span>We will ask for location access. A player must explicitly consent. Compass heading is also required to fire.</span></div>
         <button className="primary" onClick={() => void requestLocation()}>{locationPermission === 'granted' ? 'Location allowed' : 'Allow location & compass'}</button>
-        <button className="secondary" onClick={() => void pauseLobby()} disabled={loading}>{game.lobby_paused ? 'Resume countdown' : 'Pause countdown'}</button>
-        {locationPermission === 'granted' && <button className="primary" onClick={() => void startGame()} disabled={loading || players.length < 2}>Start now</button>}
+        {isCreator && <button className="secondary" onClick={() => void pauseLobby()} disabled={loading}>{game.lobby_paused ? 'Resume countdown' : 'Pause countdown'}</button>}
+        {isCreator && locationPermission === 'granted' && <button className="primary" onClick={() => void startGame()} disabled={loading || players.length < 2}>Start now</button>}
         {players.length < 2 && <p className="muted">At least 2 players are required to start.</p>}
         {locationPermission === 'denied' && <p className="error">Location denied. Fire and play are disabled.</p>}
-        {mode === 'server' && lobbySeconds === 0 && <button className="primary" onClick={() => void startGame()} disabled={loading || players.length < 2}>Start after timeout</button>}
+        {isCreator && mode === 'server' && lobbySeconds === 0 && <button className="primary" onClick={() => void startGame()} disabled={loading || players.length < 2}>Start after timeout</button>}
       </main>
     )
     if (screen === 'play' && game) return (
