@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.57.4",
+    "html5-qrcode": "^2.3.9",
     "leaflet": "^1.9.4",
     "qrcode.react": "^4.2.0",
     "react": "^19.1.1",
