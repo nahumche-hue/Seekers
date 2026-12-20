@@ -177,7 +177,6 @@ function App() {
     const interval = window.setInterval(refresh, 3_000)
     return () => window.clearInterval(interval)
   }, [game, mode, screen])
-
   async function refreshGame(gameId: string) {
     if (!supabase) return
     const { data, error: queryError } = await supabase
