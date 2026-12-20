@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { GameMap } from './map'
+import { QrScanner } from './qr-scanner'
 import { setupError, supabase, supabaseConfigured } from './supabase'
 import {
   HITS_TO_ELIMINATE,
@@ -17,7 +18,7 @@ type Mode = 'demo' | 'server'
 
 interface ApiResult<T> {
   data?: T
-  error?: { message?: string }
+  error?: { message?: string; context?: Response }
 }
 
 function App() {
@@ -27,9 +28,9 @@ function App() {
   const [player, setPlayer] = useState<Player | null>(null)
   const [players, setPlayers] = useState<Player[]>([])
   const [code, setCode] = useState('')
-  const [name, setName] = useState('')
+  const [name, setName] = useState('Player')
   const [radius, setRadius] = useState(500)
-  const [duration, setDuration] = useState(15)
+  const [duration, setDuration] = useState(5)
   const [position, setPosition] = useState<Position | null>(null)
   const [headingAvailable, setHeadingAvailable] = useState(false)
   const [locationPermission, setLocationPermission] = useState<'unknown' | 'granted' | 'denied'>('unknown')
@@ -141,7 +142,18 @@ function App() {
   async function invoke<T>(name: string, body: object): Promise<T> {
     if (!supabase) throw new Error(setupError())
     const result = await supabase.functions.invoke(name, { body }) as ApiResult<T>
-    if (result.error) throw new Error(result.error.message ?? 'Server request failed')
+    if (result.error) {
+      let message = result.error.message ?? 'Server request failed'
+      if (result.error.context) {
+        try {
+          const responseBody = await result.error.context.clone().json() as { error?: unknown }
+          if (typeof responseBody.error === 'string') message = responseBody.error
+        } catch (caught) {
+          if (!(caught instanceof SyntaxError)) throw caught
+        }
+      }
+      throw new Error(message)
+    }
     if (!result.data) throw new Error('Server returned no result')
     return result.data
   }
@@ -241,6 +253,10 @@ function App() {
     if (mode === 'demo') {
       setGame({ ...game, status: 'active', started_at: new Date().toISOString() })
       setScreen('play')
+      return
+    }
+    if (players.length < 2) {
+      setError('At least 2 players are required')
       return
     }
     setLoading(true)
@@ -426,12 +442,16 @@ function App() {
 
   useEffect(() => {
     if (!game || mode !== 'server' || screen !== 'lobby' || game.status !== 'lobby' || lobbySeconds !== 0 || !supabase) return
+    if (players.length < 2) {
+      setError('At least 2 players are required')
+      return
+    }
     void supabase.functions.invoke('game-action', { body: { action: 'start', game_id: game.id } })
       .then(({ data, error: invokeError }) => {
         if (invokeError) setError(invokeError.message)
         else if (data && typeof data === 'object' && 'game' in data) setGame(data.game as Game)
       })
-  }, [game, lobbySeconds, mode, screen])
+  }, [game, lobbySeconds, mode, players.length, screen])
   const activePlayers = players.filter((item) => item.status === 'active').length
   const elapsed = game?.started_at ? Math.floor((now - new Date(game.started_at).getTime()) / 1000) : 0
   const radiusNow = game ? safeZoneRadius(game.initial_radius_m, elapsed, game.duration_seconds, activePlayers || 1) : 0
@@ -477,6 +497,13 @@ function App() {
       <main className="panel">
         <button className="back" onClick={() => setScreen('home')}>← Back</button>
         <h2>Join a game</h2>
+        <QrScanner
+          onScan={(scannedCode) => {
+            setCode(scannedCode)
+            setError('')
+          }}
+          onError={(message) => setError(message)}
+        />
         <label>Game number<input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} maxLength={6} inputMode="text" autoCapitalize="characters" /></label>
         <label>Player name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={24} /></label>
         <div className="notice"><strong>Location consent</strong><span>Location is used to validate tags and safe-zone status. You can deny and leave without joining.</span></div>
@@ -496,12 +523,14 @@ function App() {
         <p>{players.length} / 50 players · Lobby closes automatically after 2 minutes.</p>
         <div className="qr"><QRCodeSVG value={joinUrl} size={176} /></div>
         <p className="muted">Scan to open the join flow. Private games are access-controlled.</p>
+        <p className="muted">Other players can open the app, choose <strong>Join by game number</strong>, and enter <strong>{game.code}</strong>.</p>
         <div className="notice"><strong>Before playing</strong><span>We will ask for location access. A player must explicitly consent. Compass heading is also required to fire.</span></div>
         <button className="primary" onClick={() => void requestLocation()}>{locationPermission === 'granted' ? 'Location allowed' : 'Allow location & compass'}</button>
         <button className="secondary" onClick={() => void pauseLobby()} disabled={loading}>{game.lobby_paused ? 'Resume countdown' : 'Pause countdown'}</button>
-        {locationPermission === 'granted' && <button className="primary" onClick={() => void startGame()} disabled={loading}>Start now</button>}
+        {locationPermission === 'granted' && <button className="primary" onClick={() => void startGame()} disabled={loading || players.length < 2}>Start now</button>}
+        {players.length < 2 && <p className="muted">At least 2 players are required to start.</p>}
         {locationPermission === 'denied' && <p className="error">Location denied. Fire and play are disabled.</p>}
-        {mode === 'server' && lobbySeconds === 0 && <button className="primary" onClick={() => void startGame()}>Start after timeout</button>}
+        {mode === 'server' && lobbySeconds === 0 && <button className="primary" onClick={() => void startGame()} disabled={loading || players.length < 2}>Start after timeout</button>}
       </main>
     )
     if (screen === 'play' && game) return (
