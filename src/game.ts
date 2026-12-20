@@ -4,6 +4,7 @@ export type PlayerStatus = 'active' | 'eliminated'
 export interface Game {
   id: string
   code: string
+  creator_id: string
   status: GameStatus
   duration_seconds: number
   lobby_started_at: string
@@ -19,6 +20,7 @@ export interface Game {
 export interface Player {
   id: string
   game_id: string
+  user_id: string
   display_name: string
   status: PlayerStatus
   hits: number

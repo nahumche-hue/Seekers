@@ -63,8 +63,8 @@ function safeRadius(initial: number, elapsed: number, duration: number, active: 
 }
 
 function code() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
-  return Array.from({ length: 6 }, () => alphabet[Math.floor(Math.random() * alphabet.length)]).join('')
+  const digits = '0123456789'
+  return Array.from({ length: 6 }, () => digits[Math.floor(Math.random() * digits.length)]).join('')
 }
 
 Deno.serve(async (request) => {
@@ -177,6 +177,9 @@ Deno.serve(async (request) => {
     if (body.action === 'update_location') {
       if (!body.game_id || body.lat === undefined || body.lng === undefined || body.accuracy_m === undefined ||
           body.observed_at === undefined) return json({ error: 'Location required' }, 400)
+      const { data: game } = await supabase.from('games').select('*')
+        .eq('id', body.game_id).eq('status', 'active').maybeSingle()
+      if (!game) return json({ error: 'Game is not active' }, 409)
       const { data: player } = await supabase.from('game_players').select('*')
         .eq('game_id', body.game_id).eq('user_id', userId).eq('status', 'active').maybeSingle()
       if (!player) return json({ error: 'Active player not found' }, 403)

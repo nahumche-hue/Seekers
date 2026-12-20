@@ -1,7 +1,15 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { QRCodeSVG } from 'qrcode.react'
 import { GameMap } from './map'
+import { QrScanner } from './qr-scanner'
 import { setupError, supabase, supabaseConfigured } from './supabase'
+import {
+  clearPersistedState,
+  readPersistedState,
+  writePersistedState,
+  type Mode,
+  type Screen
+} from './session-state'
 import {
   HITS_TO_ELIMINATE,
   STARTING_AMMO,
@@ -12,36 +20,127 @@ import {
   type Position
 } from './game'
 
-type Screen = 'home' | 'create' | 'join' | 'lobby' | 'play' | 'over'
-type Mode = 'demo' | 'server'
-
 interface ApiResult<T> {
   data?: T
-  error?: { message?: string }
+  error?: { message?: string; context?: Response }
 }
 
 function App() {
-  const [screen, setScreen] = useState<Screen>('home')
-  const [mode, setMode] = useState<Mode>('demo')
-  const [game, setGame] = useState<Game | null>(null)
-  const [player, setPlayer] = useState<Player | null>(null)
-  const [players, setPlayers] = useState<Player[]>([])
-  const [code, setCode] = useState('')
-  const [name, setName] = useState('')
+  const [initialState] = useState(readPersistedState)
+  const [screen, setScreen] = useState<Screen>(initialState?.screen ?? 'home')
+  const [mode, setMode] = useState<Mode>(initialState?.mode ?? 'demo')
+  const [game, setGame] = useState<Game | null>(initialState?.game ?? null)
+  const [player, setPlayer] = useState<Player | null>(initialState?.player ?? null)
+  const [players, setPlayers] = useState<Player[]>(initialState?.players ?? [])
+  const [code, setCode] = useState(initialState?.code ?? '')
+  const [name, setName] = useState(initialState?.name ?? 'Player')
   const [radius, setRadius] = useState(500)
-  const [duration, setDuration] = useState(15)
-  const [position, setPosition] = useState<Position | null>(null)
+  const [duration, setDuration] = useState(5)
+  const [position, setPosition] = useState<Position | null>(initialState?.position ?? null)
   const [headingAvailable, setHeadingAvailable] = useState(false)
   const [locationPermission, setLocationPermission] = useState<'unknown' | 'granted' | 'denied'>('unknown')
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(false)
+  const [networkStatus, setNetworkStatus] = useState<'online' | 'offline'>(navigator.onLine ? 'online' : 'offline')
   const [demoHits, setDemoHits] = useState(0)
   const [demoAmmo, setDemoAmmo] = useState(STARTING_AMMO)
   const [demoEliminated, setDemoEliminated] = useState(false)
   const [ammoPackages, setAmmoPackages] = useState<Array<{ id: string; lat: number; lng: number }>>([])
   const [now, setNow] = useState(Date.now())
   const watchId = useRef<number | null>(null)
+  const locationFresh = position ? now - position.observed_at <= 10_000 : false
+  const locationAccurate = position ? position.accuracy_m <= 30 : false
+  const readCurrentPosition = useCallback((): Promise<Position | null> => {
+    return new Promise((resolve) => {
+      if (!navigator.geolocation) {
+        setLocationPermission('denied')
+        resolve(null)
+        return
+      }
+      navigator.geolocation.getCurrentPosition(
+        (geo) => {
+          const next = {
+            lat: geo.coords.latitude,
+            lng: geo.coords.longitude,
+            accuracy_m: geo.coords.accuracy,
+            heading: null,
+            observed_at: geo.timestamp || Date.now()
+          }
+          setPosition(next)
+          setLocationPermission('granted')
+          resolve(next)
+        },
+        (geoError) => {
+          setLocationPermission('denied')
+          setError(geoError.code === geoError.PERMISSION_DENIED
+            ? 'Location permission was denied. The game cannot start.'
+            : 'A fresh location could not be obtained. Move to an open area and retry.')
+          resolve(null)
+        },
+        { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 }
+      )
+    })
+  }, [])
+
+  useEffect(() => {
+    writePersistedState({ screen, mode, game, player, players, code, name, position })
+  }, [screen, mode, game, player, players, code, name, position])
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setNetworkStatus('online')
+      if (game && mode === 'server') {
+        void refreshGame(game.id)
+        void refreshPlayers(game.id)
+      }
+    }
+    const handleOffline = () => setNetworkStatus('offline')
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [game, mode])
+
+  useEffect(() => {
+    if (!initialState?.game || initialState.mode !== 'server' || initialState.screen === 'home' || !supabase) return
+    let active = true
+    void (async () => {
+      await ensureAuth()
+      const session = await supabase.auth.getSession()
+      const userId = session.data.session?.user.id
+      if (!userId) throw new Error('Your temporary game session is unavailable')
+      const { data: restoredGame, error: gameError } = await supabase
+        .from('games')
+        .select('*')
+        .eq('id', initialState.game?.id)
+        .maybeSingle()
+      if (gameError || !restoredGame) throw new Error('The saved game could not be restored')
+      const { data: restoredPlayers, error: playersError } = await supabase
+        .from('game_players')
+        .select('*')
+        .eq('game_id', restoredGame.id)
+        .order('joined_at')
+      if (playersError) throw playersError
+      const restoredPlayer = (restoredPlayers ?? []).find((item) => item.user_id === userId)
+      if (!restoredPlayer) throw new Error('Your saved player session could not be restored')
+      if (!active) return
+      setGame(restoredGame as Game)
+      setPlayer(restoredPlayer as Player)
+      setPlayers((restoredPlayers ?? []) as Player[])
+      if (restoredGame.status === 'active') setScreen('play')
+      else if (restoredGame.status === 'finished') setScreen('over')
+      else setScreen('lobby')
+    })().catch((caught) => {
+      if (!active) return
+      clearPersistedState()
+      setScreen('home')
+      setError(caught instanceof Error ? caught.message : 'Could not restore your game')
+    })
+    return () => { active = false }
+  }, [initialState])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -72,12 +171,32 @@ function App() {
   }, [game, mode])
 
   useEffect(() => {
-    if (game?.status === 'finished') setScreen('over')
-    if (player?.status === 'eliminated') setScreen('over')
-  }, [game?.status, player?.status])
+    if (!game || mode !== 'server' || screen !== 'lobby' || !supabase) return
+    const refresh = () => { void refreshPlayers(game.id) }
+    refresh()
+    const interval = window.setInterval(refresh, 3_000)
+    return () => window.clearInterval(interval)
+  }, [game, mode, screen])
+
+  async function refreshGame(gameId: string) {
+    if (!supabase) return
+    const { data, error: queryError } = await supabase
+      .from('games')
+      .select('*')
+      .eq('id', gameId)
+      .maybeSingle()
+    if (queryError) setError(queryError.message)
+    else if (data) setGame(data as Game)
+  }
 
   useEffect(() => {
-    if (!game || mode !== 'server' || !position || !supabase) return
+    if (game?.status === 'active' && screen === 'lobby') setScreen('play')
+    if (game?.status === 'finished') setScreen('over')
+    if (player?.status === 'eliminated') setScreen('over')
+  }, [game?.status, player?.status, screen])
+
+  useEffect(() => {
+    if (!game || game.status !== 'active' || mode !== 'server' || !position || !supabase) return
     const sendLocation = () => {
       void invoke('game-action', {
         action: 'update_location',
@@ -91,11 +210,13 @@ function App() {
         void refreshPlayers(game.id)
         void refreshAmmo(game.id)
       }).catch((caught) => {
-        setError(caught instanceof Error ? caught.message : 'Location update failed')
+        const message = caught instanceof Error ? caught.message : 'Location update failed'
+        setError(message)
+        if (/stale|inaccurate/i.test(message)) void readCurrentPosition()
       })
     }
     sendLocation()
-  }, [game, mode, position])
+  }, [game, mode, position, readCurrentPosition])
 
   useEffect(() => {
     return () => {
@@ -140,19 +261,50 @@ function App() {
 
   async function invoke<T>(name: string, body: object): Promise<T> {
     if (!supabase) throw new Error(setupError())
-    const result = await supabase.functions.invoke(name, { body }) as ApiResult<T>
-    if (result.error) throw new Error(result.error.message ?? 'Server request failed')
-    if (!result.data) throw new Error('Server returned no result')
-    return result.data
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      let result: ApiResult<T>
+      try {
+        result = await supabase.functions.invoke(name, { body }) as ApiResult<T>
+      } catch (caught) {
+        if (attempt < 2 && /fetch|network|offline|timed? out/i.test(caught instanceof Error ? caught.message : '')) {
+          await new Promise((resolve) => window.setTimeout(resolve, 300 * 2 ** attempt))
+          continue
+        }
+        throw caught
+      }
+      if (!result.error) {
+        if (!result.data) throw new Error('Server returned no result')
+        return result.data
+      }
+
+      let message = result.error.message ?? 'Server request failed'
+      if (result.error.context) {
+        try {
+          const responseBody = await result.error.context.clone().json() as { error?: unknown }
+          if (typeof responseBody.error === 'string') message = responseBody.error
+        } catch (caught) {
+          if (!(caught instanceof SyntaxError)) throw caught
+        }
+      }
+      const transient = (result.error.context?.status ?? 0) >= 500 ||
+        /fetch|network|offline|timed? out|temporarily unavailable/i.test(message)
+      if (attempt < 2 && transient) {
+        await new Promise((resolve) => window.setTimeout(resolve, 300 * 2 ** attempt))
+        continue
+      }
+      throw new Error(message)
+    }
+    throw new Error('Server request failed')
   }
 
   async function createServerGame() {
     setError('')
     setLoading(true)
     try {
+      const locationPromise = readCurrentPosition()
       await ensureAuth()
       await requestOrientationPermission()
-      const center = await readCurrentPosition()
+      const center = await locationPromise
       if (!center) throw new Error('Location consent is required to create a game')
       const result = await invoke<{ game: Game; player: Player }>('game-action', {
         action: 'create',
@@ -177,13 +329,14 @@ function App() {
     setError('')
     setLoading(true)
     try {
+      const locationPromise = readCurrentPosition()
       await ensureAuth()
       await requestOrientationPermission()
-      const location = await readCurrentPosition()
+      const location = await locationPromise
       if (!location) throw new Error('Location consent is required to join')
       const result = await invoke<{ game: Game; player: Player }>('game-action', {
         action: 'join',
-        code: code.trim().toUpperCase(),
+        code: code.trim(),
         display_name: name.trim() || 'Player'
       })
       setGame(result.game)
@@ -200,7 +353,8 @@ function App() {
   function createDemoGame() {
     const demoGame: Game = {
       id: 'demo',
-      code: 'DEMO42',
+      code: '123456',
+      creator_id: 'demo-user',
       status: 'lobby',
       duration_seconds: duration * 60,
       lobby_started_at: new Date().toISOString(),
@@ -215,6 +369,7 @@ function App() {
     const demoPlayer: Player = {
       id: 'demo-player',
       game_id: 'demo',
+      user_id: 'demo-user',
       display_name: name.trim() || 'Demo player',
       status: 'active',
       hits: 0,
@@ -229,8 +384,18 @@ function App() {
   }
 
   function joinDemoGame() {
-    if (code.trim().toUpperCase() !== 'DEMO42') {
-      setError('Local demo uses code DEMO42.')
+    if (code.trim() !== '123456') {
+      setError('Local demo uses code 123456.')
+      return
+    }
+    if (!position || !locationFresh) {
+      setMessage('Location reading is stale. Waiting for a fresh reading.')
+      void readCurrentPosition()
+      return
+    }
+    if (!locationAccurate) {
+      setMessage(`Location accuracy is too poor (${Math.round(position.accuracy_m)} m). Wait for a better reading.`)
+      void readCurrentPosition()
       return
     }
     createDemoGame()
@@ -241,6 +406,14 @@ function App() {
     if (mode === 'demo') {
       setGame({ ...game, status: 'active', started_at: new Date().toISOString() })
       setScreen('play')
+      return
+    }
+    if (game.creator_id !== player?.user_id) {
+      setError('Only the creator can start the game')
+      return
+    }
+    if (players.length < 2) {
+      setError('At least 2 players are required')
       return
     }
     setLoading(true)
@@ -273,6 +446,10 @@ function App() {
       }
       return
     }
+    if (game.creator_id !== player?.user_id) {
+      setError('Only the creator can pause the lobby')
+      return
+    }
     setLoading(true)
     try {
       const action = game.lobby_paused ? 'resume_lobby' : 'pause_lobby'
@@ -285,34 +462,13 @@ function App() {
     }
   }
 
-  function readCurrentPosition(): Promise<Position | null> {
-    return new Promise((resolve) => {
-      if (!navigator.geolocation) {
-        setLocationPermission('denied')
-        resolve(null)
-        return
-      }
-      navigator.geolocation.getCurrentPosition(
-        (geo) => {
-          const next = {
-            lat: geo.coords.latitude,
-            lng: geo.coords.longitude,
-            accuracy_m: geo.coords.accuracy,
-            heading: null,
-            observed_at: Date.now()
-          }
-          setPosition(next)
-          setLocationPermission('granted')
-          resolve(next)
-        },
-        () => {
-          setLocationPermission('denied')
-          resolve(null)
-        },
-        { enableHighAccuracy: true, timeout: 15_000, maximumAge: 5_000 }
-      )
-    })
-  }
+  useEffect(() => {
+    if (!game || mode !== 'server' || !['lobby', 'play'].includes(screen) || locationPermission !== 'granted') return
+    const refresh = () => { void readCurrentPosition() }
+    refresh()
+    const interval = window.setInterval(refresh, 10_000)
+    return () => window.clearInterval(interval)
+  }, [game, locationPermission, mode, readCurrentPosition, screen])
 
   async function requestOrientationPermission() {
     if (!('DeviceOrientationEvent' in window)) return
@@ -341,6 +497,7 @@ function App() {
     }
     setLocationPermission('unknown')
     await requestOrientationPermission()
+    if (watchId.current !== null) navigator.geolocation.clearWatch(watchId.current)
     watchId.current = navigator.geolocation.watchPosition(
       (geo) => {
         setLocationPermission('granted')
@@ -349,14 +506,14 @@ function App() {
           lng: geo.coords.longitude,
           accuracy_m: geo.coords.accuracy,
           heading: null,
-          observed_at: Date.now()
+          observed_at: geo.timestamp || Date.now()
         })
       },
       () => {
         setLocationPermission('denied')
         setError('Location permission was denied. The game cannot start.')
       },
-      { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 }
     )
   }
 
@@ -426,13 +583,16 @@ function App() {
 
   useEffect(() => {
     if (!game || mode !== 'server' || screen !== 'lobby' || game.status !== 'lobby' || lobbySeconds !== 0 || !supabase) return
-    void supabase.functions.invoke('game-action', { body: { action: 'start', game_id: game.id } })
-      .then(({ data, error: invokeError }) => {
-        if (invokeError) setError(invokeError.message)
-        else if (data && typeof data === 'object' && 'game' in data) setGame(data.game as Game)
-      })
-  }, [game, lobbySeconds, mode, screen])
+    if (players.length < 2) {
+      setError('At least 2 players are required')
+      return
+    }
+    void invoke<{ game: Game }>('game-action', { action: 'start', game_id: game.id })
+      .then((result) => setGame(result.game))
+      .catch((caught) => setError(caught instanceof Error ? caught.message : 'Could not start game'))
+  }, [game, lobbySeconds, mode, players.length, screen])
   const activePlayers = players.filter((item) => item.status === 'active').length
+  const isCreator = Boolean(game && player && game.creator_id === player.user_id)
   const elapsed = game?.started_at ? Math.floor((now - new Date(game.started_at).getTime()) / 1000) : 0
   const radiusNow = game ? safeZoneRadius(game.initial_radius_m, elapsed, game.duration_seconds, activePlayers || 1) : 0
   const safe = position ? Math.sqrt(
@@ -477,15 +637,26 @@ function App() {
       <main className="panel">
         <button className="back" onClick={() => setScreen('home')}>← Back</button>
         <h2>Join a game</h2>
-        <label>Game number<input value={code} onChange={(event) => setCode(event.target.value.toUpperCase())} maxLength={6} inputMode="text" autoCapitalize="characters" /></label>
+        <QrScanner
+          onScan={(scannedCode) => {
+            setCode(scannedCode)
+            setError('')
+          }}
+          onError={(message) => setError(message)}
+        />
+        <label>Game number<input value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} maxLength={6} inputMode="numeric" pattern="[0-9]*" /></label>
         <label>Player name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={24} /></label>
         <div className="notice"><strong>Location consent</strong><span>Location is used to validate tags and safe-zone status. You can deny and leave without joining.</span></div>
+        <button type="button" className="secondary" onClick={() => void requestLocation()}>
+          {locationPermission === 'granted' ? 'Location & sensors allowed' : 'Allow location & sensors'}
+        </button>
+        {locationPermission === 'denied' && <p className="error">Location or sensor permission was denied.</p>}
         <button className="primary" disabled={loading} onClick={() => {
           setMode(supabaseConfigured ? 'server' : 'demo')
           if (supabaseConfigured) void joinServerGame()
           else joinDemoGame()
         }}>{loading ? 'Joining…' : 'Join game'}</button>
-        {!supabaseConfigured && <p className="muted">Local demo code: DEMO42</p>}
+        {!supabaseConfigured && <p className="muted">Local demo code: 123456</p>}
       </main>
     )
     if (screen === 'lobby' && game) return (
@@ -496,12 +667,14 @@ function App() {
         <p>{players.length} / 50 players · Lobby closes automatically after 2 minutes.</p>
         <div className="qr"><QRCodeSVG value={joinUrl} size={176} /></div>
         <p className="muted">Scan to open the join flow. Private games are access-controlled.</p>
+        <p className="muted">Other players can open the app, choose <strong>Join by game number</strong>, and enter <strong>{game.code}</strong>.</p>
         <div className="notice"><strong>Before playing</strong><span>We will ask for location access. A player must explicitly consent. Compass heading is also required to fire.</span></div>
         <button className="primary" onClick={() => void requestLocation()}>{locationPermission === 'granted' ? 'Location allowed' : 'Allow location & compass'}</button>
-        <button className="secondary" onClick={() => void pauseLobby()} disabled={loading}>{game.lobby_paused ? 'Resume countdown' : 'Pause countdown'}</button>
-        {locationPermission === 'granted' && <button className="primary" onClick={() => void startGame()} disabled={loading}>Start now</button>}
+        {isCreator && <button className="secondary" onClick={() => void pauseLobby()} disabled={loading}>{game.lobby_paused ? 'Resume countdown' : 'Pause countdown'}</button>}
+        {isCreator && locationPermission === 'granted' && <button className="primary" onClick={() => void startGame()} disabled={loading || players.length < 2}>Start now</button>}
+        {players.length < 2 && <p className="muted">At least 2 players are required to start.</p>}
         {locationPermission === 'denied' && <p className="error">Location denied. Fire and play are disabled.</p>}
-        {mode === 'server' && lobbySeconds === 0 && <button className="primary" onClick={() => void startGame()}>Start after timeout</button>}
+        {isCreator && mode === 'server' && lobbySeconds === 0 && <button className="primary" onClick={() => void startGame()} disabled={loading || players.length < 2}>Start after timeout</button>}
       </main>
     )
     if (screen === 'play' && game) return (
@@ -521,12 +694,13 @@ function App() {
         />
         <div className="map-status">
           {!safe && <span className="warning">OUTSIDE SAFE ZONE</span>}
-          {position && position.accuracy_m > 30 && <span className="warning">Location accuracy is too poor</span>}
+          {position && !locationFresh && <span className="warning">Location reading is stale · refreshing</span>}
+          {position && locationFresh && !locationAccurate && <span className="warning">Location accuracy is poor ({Math.round(position.accuracy_m)} m) · wait for a better reading</span>}
           {!headingAvailable && <span className="warning">Compass unavailable · Fire disabled</span>}
         </div>
         <section className="controls">
           <div><b>{mode === 'demo' ? demoAmmo : player?.ammo ?? 0}</b><span>shots</span></div>
-          <button className="fire" disabled={!headingAvailable || !position || !safe || (mode === 'demo' && demoAmmo <= 0)} onClick={() => void fireTag()}>
+          <button className="fire" disabled={!headingAvailable || !position || !locationFresh || !locationAccurate || !safe || (mode === 'demo' && demoAmmo <= 0)} onClick={() => void fireTag()}>
             FIRE / TAG
           </button>
           <div><b>{mode === 'demo' ? `${demoHits}/3` : activePlayers || 1}</b><span>{mode === 'demo' ? 'hits' : 'active'}</span></div>
@@ -547,6 +721,7 @@ function App() {
 
   return (
     <>
+      {networkStatus === 'offline' && <div className="network-banner" role="status">Connection lost. Your game is kept open and will sync when online.</div>}
       {error && <div className="global-error" role="alert">{error}</div>}
       {screenContent}
     </>
