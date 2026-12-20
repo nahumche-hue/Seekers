@@ -78,7 +78,7 @@ function App() {
   }, [game?.status, player?.status])
 
   useEffect(() => {
-    if (!game || mode !== 'server' || !position || !supabase) return
+    if (!game || game.status !== 'active' || mode !== 'server' || !position || !supabase) return
     const sendLocation = () => {
       void invoke('game-action', {
         action: 'update_location',
@@ -509,6 +509,10 @@ function App() {
         <label>Game number<input value={code} onChange={(event) => setCode(event.target.value.replace(/\D/g, ''))} maxLength={6} inputMode="numeric" pattern="[0-9]*" /></label>
         <label>Player name<input value={name} onChange={(event) => setName(event.target.value)} maxLength={24} /></label>
         <div className="notice"><strong>Location consent</strong><span>Location is used to validate tags and safe-zone status. You can deny and leave without joining.</span></div>
+        <button type="button" className="secondary" onClick={() => void requestLocation()}>
+          {locationPermission === 'granted' ? 'Location & sensors allowed' : 'Allow location & sensors'}
+        </button>
+        {locationPermission === 'denied' && <p className="error">Location or sensor permission was denied.</p>}
         <button className="primary" disabled={loading} onClick={() => {
           setMode(supabaseConfigured ? 'server' : 'demo')
           if (supabaseConfigured) void joinServerGame()
