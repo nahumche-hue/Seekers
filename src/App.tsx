@@ -81,9 +81,10 @@ function App() {
   }, [game, mode, screen])
 
   useEffect(() => {
+    if (game?.status === 'active' && screen === 'lobby') setScreen('play')
     if (game?.status === 'finished') setScreen('over')
     if (player?.status === 'eliminated') setScreen('over')
-  }, [game?.status, player?.status])
+  }, [game?.status, player?.status, screen])
 
   useEffect(() => {
     if (!game || game.status !== 'active' || mode !== 'server' || !position || !supabase) return
@@ -335,7 +336,7 @@ function App() {
             lng: geo.coords.longitude,
             accuracy_m: geo.coords.accuracy,
             heading: null,
-            observed_at: Date.now()
+            observed_at: geo.timestamp || Date.now()
           }
           setPosition(next)
           setLocationPermission('granted')
@@ -345,7 +346,7 @@ function App() {
           setLocationPermission('denied')
           resolve(null)
         },
-        { enableHighAccuracy: true, timeout: 15_000, maximumAge: 5_000 }
+        { enableHighAccuracy: true, timeout: 15_000, maximumAge: 0 }
       )
     })
   }
@@ -385,14 +386,14 @@ function App() {
           lng: geo.coords.longitude,
           accuracy_m: geo.coords.accuracy,
           heading: null,
-          observed_at: Date.now()
+          observed_at: geo.timestamp || Date.now()
         })
       },
       () => {
         setLocationPermission('denied')
         setError('Location permission was denied. The game cannot start.')
       },
-      { enableHighAccuracy: true, maximumAge: 5_000, timeout: 15_000 }
+      { enableHighAccuracy: true, maximumAge: 0, timeout: 15_000 }
     )
   }
 
