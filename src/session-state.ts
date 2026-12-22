@@ -74,7 +74,8 @@ function isPlayer(value: unknown): value is Player {
     (player.last_tag_at === null || typeof player.last_tag_at === 'string') &&
     typeof player.joined_at === 'string' &&
     (player.left_at === null || typeof player.left_at === 'string') &&
-    isFiniteNumber(player.distance_m)
+    isFiniteNumber(player.distance_m) &&
+    (player.device_id === undefined || typeof player.device_id === 'string')
 }
 
 function isPosition(value: unknown): value is Position {

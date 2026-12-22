@@ -202,7 +202,11 @@ function App() {
       await ensureAuth(true)
       const restored = await invoke<{ game: Game; player: Player; players: Player[] }>(
         'game-action',
-        { action: 'restore', game_id: initialState.game?.id, device_id: deviceId }
+        {
+          action: 'restore',
+          game_id: initialState.game?.id,
+          device_id: initialState.player?.device_id ?? deviceId
+        }
       )
       if (!active) return
       if (restored.player.status === 'left') {

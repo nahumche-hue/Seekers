@@ -36,6 +36,7 @@ export interface Player {
   joined_at: string
   left_at: string | null
   distance_m: number
+  device_id?: string
 }
 
 export interface Position {
