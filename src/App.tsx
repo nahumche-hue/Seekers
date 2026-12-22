@@ -218,6 +218,7 @@ function App() {
         void refreshAmmo(game.id)
       }).catch((caught) => {
         const message = caught instanceof Error ? caught.message : 'Location update failed'
+        if (/game is not active/i.test(message)) return
         setError(message)
         if (/stale|inaccurate/i.test(message)) void readCurrentPosition()
       })
