@@ -109,7 +109,7 @@ function App() {
 
   const ensureAuth = useCallback(async (forceRefresh = false) => {
     if (!supabase) throw new Error(setupError())
-    let session
+    let session: { expires_at?: number; user: { id: string } } | null = null
     try {
       const { data } = await supabase.auth.getSession()
       session = data.session
@@ -126,11 +126,13 @@ function App() {
         })
         if (setSessionError) throw setSessionError
       }
-      return
+      return signedIn.session?.user.id ?? null
     }
-    if (!forceRefresh && session && (session.expires_at ?? 0) * 1000 > Date.now() + 30_000) return
+    if (!forceRefresh && session && (session.expires_at ?? 0) * 1000 > Date.now() + 30_000) {
+      return session.user.id
+    }
     const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession()
-    if (!refreshError && refreshed.session) return
+    if (!refreshError && refreshed.session) return refreshed.session.user.id
     const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
     if (signOutError) throw signOutError
     const { data: signedIn, error: authError } = await supabase.auth.signInAnonymously()
@@ -142,15 +144,14 @@ function App() {
       })
       if (setSessionError) throw setSessionError
     }
+    return signedIn.session?.user.id ?? null
   }, [])
 
   useEffect(() => {
     if (!initialState?.game || initialState.mode !== 'server' || initialState.screen === 'home' || !supabase) return
     let active = true
     void (async () => {
-      await ensureAuth(true)
-      const session = await supabase.auth.getSession()
-      const userId = session.data.session?.user.id
+      const userId = await ensureAuth(true)
       if (!userId) throw new Error('Your temporary game session is unavailable')
       const { data: restoredGame, error: gameError } = await supabase
         .from('games')
