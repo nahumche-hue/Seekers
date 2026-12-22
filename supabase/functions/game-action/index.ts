@@ -79,6 +79,19 @@ Deno.serve(async (request) => {
     const body = await request.json() as Body
     const userId = auth.user.id
 
+    if (body.action === 'restore') {
+      if (!body.game_id) return json({ error: 'game_id required' }, 400)
+      const { data: game } = await supabase.from('games').select('*')
+        .eq('id', body.game_id).maybeSingle()
+      if (!game) return json({ error: 'The saved game could not be restored' }, 404)
+      const { data: players, error } = await supabase.from('game_players').select('*')
+        .eq('game_id', body.game_id).order('joined_at')
+      if (error) return json({ error: error.message }, 500)
+      const player = (players ?? []).find((item) => item.user_id === userId)
+      if (!player) return json({ error: 'Your saved player session could not be restored' }, 403)
+      return json({ game, player, players: players ?? [] })
+    }
+
     if (body.action === 'create') {
       const duration = body.duration_seconds ?? 900
       const radius = body.initial_radius_m ?? 500

@@ -147,50 +147,6 @@ function App() {
     return signedIn.session?.user.id ?? null
   }, [])
 
-  useEffect(() => {
-    if (!initialState?.game || initialState.mode !== 'server' || initialState.screen === 'home' || !supabase) return
-    let active = true
-    void (async () => {
-      const userId = await ensureAuth(true)
-      if (!userId) throw new Error('Your temporary game session is unavailable')
-      const { data: restoredGame, error: gameError } = await supabase
-        .from('games')
-        .select('*')
-        .eq('id', initialState.game?.id)
-        .maybeSingle()
-      if (gameError || !restoredGame) throw new Error('The saved game could not be restored')
-      const { data: restoredPlayers, error: playersError } = await supabase
-        .from('game_players')
-        .select('*')
-        .eq('game_id', restoredGame.id)
-        .order('joined_at')
-      if (playersError) throw playersError
-      const restoredPlayer = (restoredPlayers ?? []).find((item) => item.user_id === userId)
-      if (!restoredPlayer) throw new Error('Your saved player session could not be restored')
-      if (!active) return
-      if (restoredPlayer.status === 'left') {
-        clearPersistedState()
-        setGame(null)
-        setPlayer(null)
-        setPlayers([])
-        setScreen('home')
-        return
-      }
-      setGame(restoredGame as Game)
-      setPlayer(restoredPlayer as Player)
-      setPlayers((restoredPlayers ?? []) as Player[])
-      if (restoredGame.status === 'active') setScreen('play')
-      else if (restoredGame.status === 'finished') setScreen('summary')
-      else setScreen('lobby')
-    })().catch((caught) => {
-      if (!active) return
-      clearPersistedState()
-      setScreen('home')
-      setError(caught instanceof Error ? caught.message : 'Could not restore your game')
-    })
-    return () => { active = false }
-  }, [initialState, ensureAuth])
-
   const invoke = useCallback(async <T,>(name: string, body: object): Promise<T> => {
     if (!supabase) throw new Error(setupError())
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -238,6 +194,39 @@ function App() {
     }
     throw new Error('Server request failed')
   }, [ensureAuth])
+
+  useEffect(() => {
+    if (!initialState?.game || initialState.mode !== 'server' || initialState.screen === 'home' || !supabase) return
+    let active = true
+    void (async () => {
+      await ensureAuth(true)
+      const restored = await invoke<{ game: Game; player: Player; players: Player[] }>(
+        'game-action',
+        { action: 'restore', game_id: initialState.game?.id }
+      )
+      if (!active) return
+      if (restored.player.status === 'left') {
+        clearPersistedState()
+        setGame(null)
+        setPlayer(null)
+        setPlayers([])
+        setScreen('home')
+        return
+      }
+      setGame(restored.game)
+      setPlayer(restored.player)
+      setPlayers(restored.players)
+      if (restored.game.status === 'active') setScreen('play')
+      else if (restored.game.status === 'finished') setScreen('summary')
+      else setScreen('lobby')
+    })().catch((caught) => {
+      if (!active) return
+      clearPersistedState()
+      setScreen('home')
+      setError(caught instanceof Error ? caught.message : 'Could not restore your game')
+    })
+    return () => { active = false }
+  }, [initialState, ensureAuth, invoke])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
