@@ -6,6 +6,7 @@ import {
   distanceMeters,
   headingDelta,
   isEligibleTag,
+  rankPlayers,
   safeZoneRadius
 } from './game'
 
@@ -41,5 +42,28 @@ describe('game rules', () => {
       { lat: 0, lng: 0, accuracy_m: 1, heading: null, observed_at: 0 },
       { lat: 0.0001, lng: 0, accuracy_m: 1, heading: null, observed_at: 0 }
     )).toBeGreaterThan(10)
+  })
+
+  it('ranks players by status, hits, ammo, and distance', () => {
+    const base = {
+      id: 'a',
+      game_id: 'game',
+      user_id: 'user',
+      display_name: 'A',
+      status: 'active' as const,
+      hits: 1,
+      ammo: 10,
+      last_tag_at: null,
+      joined_at: '2026-01-01',
+      left_at: null,
+      distance_m: 100
+    }
+    const ranked = rankPlayers([
+      { ...base, id: 'd', status: 'left', distance_m: 500 },
+      { ...base, id: 'c', ammo: 10, distance_m: 200 },
+      { ...base, id: 'b', ammo: 11, distance_m: 100 },
+      { ...base, id: 'a', ammo: 10, distance_m: 300 }
+    ])
+    expect(ranked.map((player) => player.id)).toEqual(['b', 'a', 'c', 'd'])
   })
 })

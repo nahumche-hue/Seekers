@@ -45,6 +45,10 @@ input { min-height: 48px; border-radius: 12px; border: 2px solid #3c756b; backgr
 .feedback { margin: 0; padding: 8px 16px; background: #17483f; }
 .reminder { margin: 0; padding: 8px 16px; color: #acd3ca; font-size: .78rem; }
 .error { color: #ff8f88; font-weight: 700; }
+.leaderboard { overflow-x: auto; }
+.leaderboard table { width: 100%; border-collapse: collapse; font-size: .9rem; }
+.leaderboard th, .leaderboard td { padding: 8px; border-bottom: 1px solid #17483f; text-align: left; }
+.leaderboard th { color: #8bd4c5; }
 @media (min-width: 700px) {
   .panel { padding-top: 48px; }
   .game { max-width: 900px; margin: auto; border-inline: 1px solid #17483f; }

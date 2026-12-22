@@ -34,7 +34,9 @@ describe('persisted session state', () => {
         center_lat: 51.5,
         center_lng: -0.1,
         initial_radius_m: 500,
-        winner_player_id: null
+        winner_player_id: null,
+        finished_at: null,
+        close_reason: null
       },
       player: {
         id: 'player-1',
@@ -45,7 +47,9 @@ describe('persisted session state', () => {
         hits: 0,
         ammo: 25,
         last_tag_at: null,
-        joined_at: new Date().toISOString()
+        joined_at: new Date().toISOString(),
+        left_at: null,
+        distance_m: 0
       },
       players: [],
       code: '123456',

@@ -174,6 +174,36 @@ Deno.serve(async (request) => {
       return json({ game: updated })
     }
 
+    if (body.action === 'leave') {
+      if (!body.game_id) return json({ error: 'game_id required' }, 400)
+      const { data: game } = await supabase.from('games').select('*')
+        .eq('id', body.game_id).maybeSingle()
+      if (!game) return json({ error: 'Game not found' }, 404)
+      const { data: player } = await supabase.from('game_players').select('*')
+        .eq('game_id', body.game_id).eq('user_id', userId).maybeSingle()
+      if (!player) return json({ error: 'Player not found' }, 403)
+      const now = new Date().toISOString()
+      const { data: updatedPlayer, error: leaveError } = await supabase.from('game_players').update({
+        status: 'left',
+        left_at: now
+      }).eq('id', player.id).select().maybeSingle()
+      if (leaveError || !updatedPlayer) return json({ error: 'Could not leave game' }, 409)
+
+      if (game.status !== 'finished') {
+        const { count } = await supabase.from('game_players').select('*', { count: 'exact', head: true })
+          .eq('game_id', body.game_id).neq('status', 'left')
+        if ((count ?? 0) === 0) {
+          await supabase.from('games').update({
+            status: 'finished',
+            finished_at: now,
+            close_reason: 'all_players_left',
+            winner_player_id: null
+          }).eq('id', body.game_id)
+        }
+      }
+      return json({ game, player: updatedPlayer })
+    }
+
     if (body.action === 'update_location') {
       if (!body.game_id || body.lat === undefined || body.lng === undefined || body.accuracy_m === undefined ||
           body.observed_at === undefined) return json({ error: 'Location required' }, 400)
@@ -186,12 +216,22 @@ Deno.serve(async (request) => {
       if (body.accuracy_m > 30 || Date.now() - body.observed_at > 10_000) {
         return json({ error: 'Location is stale or inaccurate' }, 400)
       }
+      const { data: previousLocation } = await supabase.from('player_locations').select('*')
+        .eq('player_id', player.id).maybeSingle()
+      const ranMeters = previousLocation && body.observed_at > Date.parse(previousLocation.observed_at)
+        ? distance(previousLocation.lat, previousLocation.lng, body.lat, body.lng)
+        : 0
       const { count: activeCount } = await supabase.from('game_players').select('*', { count: 'exact', head: true })
         .eq('game_id', body.game_id).eq('status', 'active')
       const elapsed = Math.floor((Date.now() - Date.parse(game.started_at)) / 1000)
       const radius = safeRadius(game.initial_radius_m, elapsed, game.duration_seconds, activeCount ?? 1)
       if (distance(body.lat!, body.lng!, game.center_lat, game.center_lng) > radius) {
         return json({ error: 'Outside safe zone' }, 409)
+      }
+      if (ranMeters > 0) {
+        await supabase.from('game_players').update({
+          distance_m: player.distance_m + ranMeters
+        }).eq('id', player.id)
       }
       await supabase.from('player_locations').upsert({
         player_id: player.id,
@@ -267,7 +307,12 @@ Deno.serve(async (request) => {
       if ((count ?? 0) <= 1) {
         const { data: winner } = await supabase.from('game_players').select('id').eq('game_id', body.game_id)
           .eq('status', 'active').maybeSingle()
-        await supabase.from('games').update({ status: 'finished', winner_player_id: winner?.id ?? null }).eq('id', body.game_id)
+        await supabase.from('games').update({
+          status: 'finished',
+          winner_player_id: winner?.id ?? null,
+          finished_at: new Date().toISOString(),
+          close_reason: 'winner_eliminated'
+        }).eq('id', body.game_id)
         const { data: allPlayers } = await supabase.from('game_players').select('id').eq('game_id', body.game_id)
         await supabase.from('player_locations').delete().in('player_id', (allPlayers ?? []).map((item) => item.id))
       }

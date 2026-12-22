@@ -1,6 +1,6 @@
 import type { Game, Player, Position } from './game'
 
-export type Screen = 'home' | 'create' | 'join' | 'lobby' | 'play' | 'over'
+export type Screen = 'home' | 'create' | 'join' | 'lobby' | 'play' | 'summary'
 export type Mode = 'demo' | 'server'
 
 export interface PersistedState {
@@ -15,10 +15,16 @@ export interface PersistedState {
 }
 
 const STORAGE_KEY = 'boundary-tag-session-v1'
-const screens: Screen[] = ['home', 'create', 'join', 'lobby', 'play', 'over']
+const screens: Screen[] = ['home', 'create', 'join', 'lobby', 'play', 'summary']
 const modes: Mode[] = ['demo', 'server']
 const gameStatuses = ['lobby', 'active', 'finished']
-const playerStatuses = ['active', 'eliminated']
+const playerStatuses = ['active', 'eliminated', 'left']
+const closeReasons = [
+  'lobby_timeout_insufficient_players',
+  'all_players_left',
+  'time_expired',
+  'winner_eliminated'
+]
 
 function isScreen(value: unknown): value is Screen {
   return typeof value === 'string' && screens.includes(value as Screen)
@@ -48,7 +54,10 @@ function isGame(value: unknown): value is Game {
     isFiniteNumber(game.center_lat) &&
     isFiniteNumber(game.center_lng) &&
     isFiniteNumber(game.initial_radius_m) &&
-    (game.winner_player_id === null || typeof game.winner_player_id === 'string')
+    (game.winner_player_id === null || typeof game.winner_player_id === 'string') &&
+    (game.finished_at === null || typeof game.finished_at === 'string') &&
+    (game.close_reason === null || (typeof game.close_reason === 'string' &&
+      closeReasons.includes(game.close_reason)))
 }
 
 function isPlayer(value: unknown): value is Player {
@@ -63,7 +72,9 @@ function isPlayer(value: unknown): value is Player {
     isFiniteNumber(player.hits) &&
     isFiniteNumber(player.ammo) &&
     (player.last_tag_at === null || typeof player.last_tag_at === 'string') &&
-    typeof player.joined_at === 'string'
+    typeof player.joined_at === 'string' &&
+    (player.left_at === null || typeof player.left_at === 'string') &&
+    isFiniteNumber(player.distance_m)
 }
 
 function isPosition(value: unknown): value is Position {
@@ -100,7 +111,7 @@ export function readPersistedState(): PersistedState | null {
     if (game && (player?.game_id !== game.id || players.some((item) => item.game_id !== game.id))) {
       return clearInvalidState()
     }
-    if (['lobby', 'play', 'over'].includes(value.screen) && (!game || !player)) {
+    if (['lobby', 'play', 'summary'].includes(value.screen) && (!game || !player)) {
       return clearInvalidState()
     }
     return {

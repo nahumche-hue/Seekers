@@ -1,5 +1,10 @@
 export type GameStatus = 'lobby' | 'active' | 'finished'
-export type PlayerStatus = 'active' | 'eliminated'
+export type PlayerStatus = 'active' | 'eliminated' | 'left'
+export type GameCloseReason =
+  | 'lobby_timeout_insufficient_players'
+  | 'all_players_left'
+  | 'time_expired'
+  | 'winner_eliminated'
 
 export interface Game {
   id: string
@@ -15,6 +20,8 @@ export interface Game {
   center_lng: number
   initial_radius_m: number
   winner_player_id: string | null
+  finished_at: string | null
+  close_reason: GameCloseReason | null
 }
 
 export interface Player {
@@ -27,6 +34,8 @@ export interface Player {
   ammo: number
   last_tag_at: string | null
   joined_at: string
+  left_at: string | null
+  distance_m: number
 }
 
 export interface Position {
@@ -103,4 +112,15 @@ export function ammoPickupSize(activePlayers: number): number {
 
 export function canJoin(currentPlayers: number): boolean {
   return currentPlayers < MAX_PLAYERS
+}
+
+export function rankPlayers(players: Player[]): Player[] {
+  const statusRank = (status: PlayerStatus) => status === 'active' ? 0 : status === 'eliminated' ? 1 : 2
+  return [...players].sort((a, b) =>
+    statusRank(a.status) - statusRank(b.status) ||
+    a.hits - b.hits ||
+    b.ammo - a.ammo ||
+    b.distance_m - a.distance_m ||
+    a.id.localeCompare(b.id)
+  )
 }

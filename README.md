@@ -23,6 +23,9 @@ Open the displayed localhost URL on a phone or desktop. If Supabase variables ar
 - Lobby player-count updates through Supabase Realtime with a polling fallback.
 - Creator-only Start and Pause/Resume controls.
 - Clear server error messages, including the two-player start requirement.
+- Server-side lobby timeout and game-duration lifecycle processing.
+- Player leave actions, concurrent server games, and per-game summaries with leaderboards.
+- Distance-run tie-breaking for game winners and leaderboard ranking.
 - Session persistence validates refresh data and restores Home, Lobby, and Play screens safely.
 - Edge Function calls retry transient network failures and reconnecting restores live game state.
 - GPS refreshes periodically, and stale or inaccurate readings clearly disable firing until recovered.
@@ -89,6 +92,6 @@ npm run build
 - Compass heading is device-dependent and may be unreliable; the app never claims a tag succeeded unless the server accepts it.
 - Location spoofing and modified clients cannot be completely prevented. Supabase server validation raises the bar but does not make a phone GPS trustworthy.
 - The fixed creator location is obtained from the browser. An outdoor game should confirm the permitted play area before starting.
-- Lobby auto-start is browser-triggered; a server-side scheduler is not included. A tab that closes before timeout won't start the game.
+- The lifecycle scheduler runs once per minute, so a timeout may be processed up to 59 seconds late.
 - `player_locations` is exact server-only data. Coarse opponent indicators are not yet broadcast to clients; the MVP currently shows only the own location and safe zone.
 - Supabase RLS is intentionally restrictive. The Edge Function uses the service role and must remain deployed and configured.

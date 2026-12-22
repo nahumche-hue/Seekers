@@ -14,6 +14,7 @@ import {
   HITS_TO_ELIMINATE,
   STARTING_AMMO,
   isEligibleTag,
+  rankPlayers,
   safeZoneRadius,
   type Game,
   type Player,
@@ -127,11 +128,19 @@ function App() {
       const restoredPlayer = (restoredPlayers ?? []).find((item) => item.user_id === userId)
       if (!restoredPlayer) throw new Error('Your saved player session could not be restored')
       if (!active) return
+      if (restoredPlayer.status === 'left') {
+        clearPersistedState()
+        setGame(null)
+        setPlayer(null)
+        setPlayers([])
+        setScreen('home')
+        return
+      }
       setGame(restoredGame as Game)
       setPlayer(restoredPlayer as Player)
       setPlayers((restoredPlayers ?? []) as Player[])
       if (restoredGame.status === 'active') setScreen('play')
-      else if (restoredGame.status === 'finished') setScreen('over')
+      else if (restoredGame.status === 'finished') setScreen('summary')
       else setScreen('lobby')
     })().catch((caught) => {
       if (!active) return
@@ -190,8 +199,7 @@ function App() {
 
   useEffect(() => {
     if (game?.status === 'active' && screen === 'lobby') setScreen('play')
-    if (game?.status === 'finished') setScreen('over')
-    if (player?.status === 'eliminated') setScreen('over')
+    if (game?.status === 'finished') setScreen('summary')
   }, [game?.status, player?.status, screen])
 
   useEffect(() => {
@@ -328,6 +336,46 @@ function App() {
     } finally {
       setLoading(false)
     }
+
+  }
+
+  function goHome() {
+    clearPersistedState()
+    if (watchId.current !== null) {
+      navigator.geolocation.clearWatch(watchId.current)
+      watchId.current = null
+    }
+    setGame(null)
+    setPlayer(null)
+    setPlayers([])
+    setPosition(null)
+    setCode('')
+    setError('')
+    setDemoHits(0)
+    setDemoAmmo(STARTING_AMMO)
+    setDemoEliminated(false)
+    setAmmoPackages([])
+    setHeadingAvailable(false)
+    setLocationPermission('unknown')
+    setScreen('home')
+  }
+
+  async function leaveGame() {
+    setLoading(true)
+    setError('')
+    try {
+      if (mode === 'server' && game) {
+        await invoke<{ game: Game; player: Player }>('game-action', {
+          action: 'leave',
+          game_id: game.id
+        })
+      }
+      goHome()
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : 'Could not leave game')
+    } finally {
+      setLoading(false)
+    }
   }
 
   async function joinServerGame() {
@@ -369,7 +417,9 @@ function App() {
       center_lat: 51.5074,
       center_lng: -0.1278,
       initial_radius_m: radius,
-      winner_player_id: null
+      winner_player_id: null,
+      finished_at: null,
+      close_reason: null
     }
     const demoPlayer: Player = {
       id: 'demo-player',
@@ -380,7 +430,9 @@ function App() {
       hits: 0,
       ammo: STARTING_AMMO,
       last_tag_at: null,
-      joined_at: new Date().toISOString()
+      joined_at: new Date().toISOString(),
+      left_at: null,
+      distance_m: 0
     }
     setGame(demoGame)
     setPlayer(demoPlayer)
@@ -543,6 +595,10 @@ function App() {
       setMessage('Compass permission or support is unavailable. Fire is disabled.')
       return
     }
+    if (player?.status === 'eliminated') {
+      setMessage('You are eliminated. Wait for the game to finish.')
+      return
+    }
     if (mode === 'demo') {
       const target = {
         ...position,
@@ -560,6 +616,7 @@ function App() {
         if (next >= HITS_TO_ELIMINATE) setDemoEliminated(true)
         return next
       })
+      if (demoHits + 1 >= HITS_TO_ELIMINATE) setScreen('summary')
       setMessage('LOCAL DEMO: simulated tag. No server confirmation.')
       return
     }
@@ -586,16 +643,6 @@ function App() {
       : Math.max(0, 120 - Math.floor((now - new Date(game.lobby_started_at).getTime()) / 1000))
     : 0
 
-  useEffect(() => {
-    if (!game || mode !== 'server' || screen !== 'lobby' || game.status !== 'lobby' || lobbySeconds !== 0 || !supabase) return
-    if (players.length < 2) {
-      setError('At least 2 players are required')
-      return
-    }
-    void invoke<{ game: Game }>('game-action', { action: 'start', game_id: game.id })
-      .then((result) => setGame(result.game))
-      .catch((caught) => setError(caught instanceof Error ? caught.message : 'Could not start game'))
-  }, [game, lobbySeconds, mode, players.length, screen])
   const activePlayers = players.filter((item) => item.status === 'active').length
   const isCreator = Boolean(game && player && game.creator_id === player.user_id)
   const elapsed = game?.started_at ? Math.floor((now - new Date(game.started_at).getTime()) / 1000) : 0
@@ -607,6 +654,15 @@ function App() {
   const joinUrl = `${import.meta.env.VITE_PUBLIC_APP_URL ?? window.location.origin}${window.location.pathname}?code=${game?.code ?? ''}`
 
   const demoWinner = demoEliminated
+  const summaryPlayers = rankPlayers(players)
+  const winner = summaryPlayers.find((item) => item.id === game?.winner_player_id)
+  const closeReason = game?.close_reason === 'all_players_left'
+    ? 'All players left'
+    : game?.close_reason === 'lobby_timeout_insufficient_players'
+      ? 'Lobby timeout: fewer than two players remained'
+      : game?.close_reason === 'winner_eliminated'
+        ? 'A winner was determined'
+        : 'The game duration ended'
   const screenContent = (() => {
     if (screen === 'home') return (
       <main className="panel">
@@ -679,7 +735,7 @@ function App() {
         {isCreator && locationPermission === 'granted' && <button className="primary" onClick={() => void startGame()} disabled={loading || players.length < 2}>Start now</button>}
         {players.length < 2 && <p className="muted">At least 2 players are required to start.</p>}
         {locationPermission === 'denied' && <p className="error">Location denied. Fire and play are disabled.</p>}
-        {isCreator && mode === 'server' && lobbySeconds === 0 && <button className="primary" onClick={() => void startGame()} disabled={loading || players.length < 2}>Start after timeout</button>}
+        <button className="secondary" onClick={() => void leaveGame()} disabled={loading}>Leave game</button>
       </main>
     )
     if (screen === 'play' && game) return (
@@ -688,7 +744,7 @@ function App() {
         <header className="game-header">
           <span>{game.status === 'active' ? 'IN PLAY' : 'LOBBY'}</span>
           <strong>{game.started_at ? `${Math.max(0, game.duration_seconds - elapsed)}s` : '—'}</strong>
-          <button onClick={() => setScreen('over')} aria-label="Leave game">Leave</button>
+          <button onClick={() => void leaveGame()} aria-label="Leave game" disabled={loading}>Leave</button>
         </header>
         <GameMap
           center={[game.center_lat, game.center_lng]}
@@ -705,7 +761,7 @@ function App() {
         </div>
         <section className="controls">
           <div><b>{mode === 'demo' ? demoAmmo : player?.ammo ?? 0}</b><span>shots</span></div>
-          <button className="fire" disabled={!headingAvailable || !position || !locationFresh || !locationAccurate || !safe || (mode === 'demo' && demoAmmo <= 0)} onClick={() => void fireTag()}>
+          <button className="fire" disabled={player?.status === 'eliminated' || !headingAvailable || !position || !locationFresh || !locationAccurate || !safe || (mode === 'demo' && demoAmmo <= 0)} onClick={() => void fireTag()}>
             FIRE / TAG
           </button>
           <div><b>{mode === 'demo' ? `${demoHits}/3` : activePlayers || 1}</b><span>{mode === 'demo' ? 'hits' : 'active'}</span></div>
@@ -714,11 +770,29 @@ function App() {
         <p className="reminder">Digital tagging only. No weapons, projectiles, or physical contact. Pause or leave if unsafe.</p>
       </main>
     )
-    if (screen === 'over') return (
+    if (screen === 'summary') return (
       <main className="panel">
-        <h2>{demoWinner ? 'Eliminated' : 'Game over'}</h2>
-        <p>{demoWinner ? 'You reached three hits in the local demo.' : 'You left the game. You can safely return to the start screen.'}</p>
-        <button className="primary" onClick={() => setScreen('home')}>Back to start</button>
+        <h2>{demoWinner ? 'Eliminated' : 'Game summary'}</h2>
+        <p>{demoWinner ? 'You reached three hits in the local demo.' : closeReason}</p>
+        {winner && <p><strong>Winner:</strong> {winner.display_name}</p>}
+        <div className="leaderboard">
+          <table>
+            <thead><tr><th>#</th><th>Player</th><th>Result</th><th>Hits</th><th>Ammo</th><th>Distance</th></tr></thead>
+            <tbody>
+              {summaryPlayers.map((item, index) => (
+                <tr key={item.id}>
+                  <td>{index + 1}</td>
+                  <td>{item.display_name}</td>
+                  <td>{item.status}</td>
+                  <td>{item.hits}</td>
+                  <td>{item.ammo}</td>
+                  <td>{Math.round(item.distance_m)} m</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <button className="primary" onClick={goHome}>Back to Home</button>
       </main>
     )
     return null
