@@ -3,6 +3,7 @@ import { QRCodeSVG } from 'qrcode.react'
 import { GameMap } from './map'
 import { QrScanner } from './qr-scanner'
 import { setupError, supabase, supabaseConfigured } from './supabase'
+import { getDeviceId } from './device-id'
 import {
   clearPersistedState,
   readPersistedState,
@@ -28,6 +29,7 @@ interface ApiResult<T> {
 
 function App() {
   const [initialState] = useState(readPersistedState)
+  const [deviceId] = useState(getDeviceId)
   const [screen, setScreen] = useState<Screen>(initialState?.screen ?? 'home')
   const [mode, setMode] = useState<Mode>(initialState?.mode ?? 'demo')
   const [game, setGame] = useState<Game | null>(initialState?.game ?? null)
@@ -105,6 +107,19 @@ function App() {
     }
   }, [game, mode])
 
+  const ensureAuth = useCallback(async (forceRefresh = false) => {
+    if (!supabase) throw new Error(setupError())
+    const { data } = await supabase.auth.getSession()
+    const session = data.session
+    if (!forceRefresh && session && (session.expires_at ?? 0) * 1000 > Date.now() + 30_000) return
+    const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession()
+    if (!refreshError && refreshed.session) return
+    const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
+    if (signOutError) throw signOutError
+    const { error: authError } = await supabase.auth.signInAnonymously()
+    if (authError) throw authError
+  }, [])
+
   useEffect(() => {
     if (!initialState?.game || initialState.mode !== 'server' || initialState.screen === 'home' || !supabase) return
     let active = true
@@ -149,7 +164,55 @@ function App() {
       setError(caught instanceof Error ? caught.message : 'Could not restore your game')
     })
     return () => { active = false }
-  }, [initialState])
+  }, [initialState, ensureAuth])
+
+  const invoke = useCallback(async <T,>(name: string, body: object): Promise<T> => {
+    if (!supabase) throw new Error(setupError())
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      let result: ApiResult<T>
+      try {
+        result = await supabase.functions.invoke(name, { body }) as ApiResult<T>
+      } catch (caught) {
+        if (attempt < 2 && /fetch|network|offline|timed? out/i.test(caught instanceof Error ? caught.message : '')) {
+          await new Promise((resolve) => window.setTimeout(resolve, 300 * 2 ** attempt))
+          continue
+        }
+        throw caught
+      }
+      if (!result.error) {
+        if (!result.data) throw new Error('Server returned no result')
+        return result.data
+      }
+
+      let message = result.error.message ?? 'Server request failed'
+      const context = result.error.context
+      if (context && typeof context === 'object' && 'clone' in context &&
+          typeof context.clone === 'function') {
+        try {
+          const responseBody = await context.clone().json() as { error?: unknown }
+          if (typeof responseBody.error === 'string') message = responseBody.error
+        } catch (caught) {
+          if (!(caught instanceof SyntaxError)) throw caught
+        }
+      }
+      const status = context && typeof context === 'object' && 'status' in context &&
+        typeof context.status === 'number' ? context.status : 0
+      if (status === 401 || /invalid auth/i.test(message)) {
+        await ensureAuth(true)
+        continue
+      }
+      const transient = result.error.name === 'FunctionsFetchError' ||
+        result.error.name === 'FunctionsRelayError' ||
+        status >= 500 ||
+        /fetch|network|offline|timed? out|temporarily unavailable/i.test(message)
+      if (attempt < 2 && transient) {
+        await new Promise((resolve) => window.setTimeout(resolve, 300 * 2 ** attempt))
+        continue
+      }
+      throw new Error(message)
+    }
+    throw new Error('Server request failed')
+  }, [ensureAuth])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -224,7 +287,7 @@ function App() {
       })
     }
     sendLocation()
-  }, [game, mode, position, readCurrentPosition])
+  }, [game, mode, position, readCurrentPosition, invoke])
 
   useEffect(() => {
     return () => {
@@ -259,58 +322,6 @@ function App() {
     else setAmmoPackages((data ?? []) as Array<{ id: string; lat: number; lng: number }>)
   }
 
-  async function ensureAuth() {
-    if (!supabase) throw new Error(setupError())
-    const { data } = await supabase.auth.getSession()
-    if (data.session) return
-    const { error: authError } = await supabase.auth.signInAnonymously()
-    if (authError) throw authError
-  }
-
-  async function invoke<T>(name: string, body: object): Promise<T> {
-    if (!supabase) throw new Error(setupError())
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      let result: ApiResult<T>
-      try {
-        result = await supabase.functions.invoke(name, { body }) as ApiResult<T>
-      } catch (caught) {
-        if (attempt < 2 && /fetch|network|offline|timed? out/i.test(caught instanceof Error ? caught.message : '')) {
-          await new Promise((resolve) => window.setTimeout(resolve, 300 * 2 ** attempt))
-          continue
-        }
-        throw caught
-      }
-      if (!result.error) {
-        if (!result.data) throw new Error('Server returned no result')
-        return result.data
-      }
-
-      let message = result.error.message ?? 'Server request failed'
-      const context = result.error.context
-      if (context && typeof context === 'object' && 'clone' in context &&
-          typeof context.clone === 'function') {
-        try {
-          const responseBody = await context.clone().json() as { error?: unknown }
-          if (typeof responseBody.error === 'string') message = responseBody.error
-        } catch (caught) {
-          if (!(caught instanceof SyntaxError)) throw caught
-        }
-      }
-      const status = context && typeof context === 'object' && 'status' in context &&
-        typeof context.status === 'number' ? context.status : 0
-      const transient = result.error.name === 'FunctionsFetchError' ||
-        result.error.name === 'FunctionsRelayError' ||
-        status >= 500 ||
-        /fetch|network|offline|timed? out|temporarily unavailable/i.test(message)
-      if (attempt < 2 && transient) {
-        await new Promise((resolve) => window.setTimeout(resolve, 300 * 2 ** attempt))
-        continue
-      }
-      throw new Error(message)
-    }
-    throw new Error('Server request failed')
-  }
-
   async function createServerGame() {
     setError('')
     setLoading(true)
@@ -326,7 +337,8 @@ function App() {
         duration_seconds: duration * 60,
         initial_radius_m: radius,
         center_lat: center.lat,
-        center_lng: center.lng
+        center_lng: center.lng,
+        device_id: deviceId
       })
       setGame(result.game)
       setPlayer(result.player)
@@ -391,7 +403,8 @@ function App() {
       const result = await invoke<{ game: Game; player: Player }>('game-action', {
         action: 'join',
         code: code.trim(),
-        display_name: name.trim() || 'Player'
+        display_name: name.trim() || 'Player',
+        device_id: deviceId
       })
       setGame(result.game)
       setPlayer(result.player)
@@ -801,8 +814,14 @@ function App() {
 
   return (
     <>
-      {networkStatus === 'offline' && <div className="network-banner" role="status">Connection lost. Your game is kept open and will sync when online.</div>}
-      {error && <div className="global-error" role="alert">{error}</div>}
+      {networkStatus === 'offline' &&
+        <div className="network-banner" role="status" title="Connection lost. Your game is kept open and will sync when online.">
+          <span aria-hidden="true">⛔</span><span className="status-copy">Offline</span>
+        </div>}
+      {error &&
+        <div className="global-error" role="status" aria-label={error} title={error}>
+          <span aria-hidden="true">⚠</span><span className="status-copy">{error}</span>
+        </div>}
       {screenContent}
     </>
   )

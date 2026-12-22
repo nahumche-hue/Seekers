@@ -24,6 +24,7 @@ interface Body {
   observed_at?: number
   center_lat?: number
   center_lng?: number
+  device_id?: string
 }
 
 function json(body: unknown, status = 200) {
@@ -103,7 +104,8 @@ Deno.serve(async (request) => {
       const { data: player, error: playerError } = await supabase.from('game_players').insert({
         game_id: game.id,
         user_id: userId,
-        display_name: body.display_name ?? 'Player'
+        display_name: body.display_name ?? 'Player',
+        device_id: body.device_id ?? null
       }).select().single()
       if (playerError || !player) return json({ error: playerError?.message ?? 'Could not add player' }, 400)
       return json({ game, player })
@@ -116,12 +118,26 @@ Deno.serve(async (request) => {
       if (!game.lobby_paused && Date.now() - Date.parse(game.lobby_started_at) >= 120_000) {
         return json({ error: 'Lobby has closed' }, 410)
       }
+      if (body.device_id) {
+        const { data: existing } = await supabase.from('game_players').select('*')
+          .eq('game_id', game.id).eq('device_id', body.device_id).maybeSingle()
+        if (existing) {
+          if (existing.status === 'left') return json({ error: 'This device already left the game' }, 409)
+          const { data: player, error } = await supabase.from('game_players').update({
+            user_id: userId,
+            display_name: body.display_name ?? existing.display_name
+          }).eq('id', existing.id).select().maybeSingle()
+          if (error || !player) return json({ error: 'Could not restore this device' }, 409)
+          return json({ game, player })
+        }
+      }
       const { count } = await supabase.from('game_players').select('*', { count: 'exact', head: true }).eq('game_id', game.id)
       if ((count ?? 0) >= 50) return json({ error: 'Game is full (50 players)' }, 409)
       const { data: player, error: playerError } = await supabase.from('game_players').insert({
         game_id: game.id,
         user_id: userId,
-        display_name: body.display_name ?? 'Player'
+        display_name: body.display_name ?? 'Player',
+        device_id: body.device_id ?? null
       }).select().single()
       if (playerError || !player) return json({ error: playerError?.message ?? 'Could not join' }, 409)
       return json({ game, player })
@@ -143,8 +159,8 @@ Deno.serve(async (request) => {
       const packageCount = (count ?? 0) <= 10 ? 4 : (count ?? 0) <= 25 ? 6 : 8
       const packages = Array.from({ length: packageCount }, (_, index) => ({
         game_id: game.id,
-        lat: game.center_lat + Math.sin(index * 2.4) * 0.0015,
-        lng: game.center_lng + Math.cos(index * 2.4) * 0.0015,
+        lat: game.center_lat + Math.sin(index * 2.4) * (12 / 111_000),
+        lng: game.center_lng + Math.cos(index * 2.4) * (12 / 82_000),
         amount: (count ?? 0) <= 10 ? 8 : (count ?? 0) <= 25 ? 6 : 4,
         expires_at: new Date(Date.now() + game.duration_seconds * 1000).toISOString()
       }))

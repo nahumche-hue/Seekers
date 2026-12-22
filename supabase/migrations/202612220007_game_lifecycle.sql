@@ -84,8 +84,8 @@ begin
       insert into public.ammo_packages (game_id, lat, lng, amount, expires_at)
       select
         game_row.id,
-        game_row.center_lat + sin(package.index * 2.4) * 0.0015,
-        game_row.center_lng + cos(package.index * 2.4) * 0.0015,
+        game_row.center_lat + sin(package.index * 2.4) * (12.0 / 111000.0),
+        game_row.center_lng + cos(package.index * 2.4) * (12.0 / 82000.0),
         case when player_count <= 10 then 8 when player_count <= 25 then 6 else 4 end,
         now() + game_row.duration_seconds * interval '1 second'
       from generate_series(0, case when player_count <= 10 then 3 when player_count <= 25 then 5 else 7 end) as package(index);
