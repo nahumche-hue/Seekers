@@ -117,8 +117,15 @@ function App() {
       if (!/jwt|token/i.test(caught instanceof Error ? caught.message : '')) throw caught
       const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
       if (signOutError) throw signOutError
-      const { error: authError } = await supabase.auth.signInAnonymously()
+      const { data: signedIn, error: authError } = await supabase.auth.signInAnonymously()
       if (authError) throw authError
+      if (signedIn.session) {
+        const { error: setSessionError } = await supabase.auth.setSession({
+          access_token: signedIn.session.access_token,
+          refresh_token: signedIn.session.refresh_token
+        })
+        if (setSessionError) throw setSessionError
+      }
       return
     }
     if (!forceRefresh && session && (session.expires_at ?? 0) * 1000 > Date.now() + 30_000) return
@@ -126,8 +133,15 @@ function App() {
     if (!refreshError && refreshed.session) return
     const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
     if (signOutError) throw signOutError
-    const { error: authError } = await supabase.auth.signInAnonymously()
+    const { data: signedIn, error: authError } = await supabase.auth.signInAnonymously()
     if (authError) throw authError
+    if (signedIn.session) {
+      const { error: setSessionError } = await supabase.auth.setSession({
+        access_token: signedIn.session.access_token,
+        refresh_token: signedIn.session.refresh_token
+      })
+      if (setSessionError) throw setSessionError
+    }
   }, [])
 
   useEffect(() => {
