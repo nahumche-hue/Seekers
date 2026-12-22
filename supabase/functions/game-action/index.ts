@@ -87,7 +87,19 @@ Deno.serve(async (request) => {
       const { data: players, error } = await supabase.from('game_players').select('*')
         .eq('game_id', body.game_id).order('joined_at')
       if (error) return json({ error: error.message }, 500)
-      const player = (players ?? []).find((item) => item.user_id === userId)
+      let player = (players ?? []).find((item) => item.user_id === userId)
+      if (!player && body.device_id) {
+        const devicePlayer = (players ?? []).find((item) => item.device_id === body.device_id)
+        if (devicePlayer && devicePlayer.status !== 'left') {
+          const { data: updated, error: updateError } = await supabase.from('game_players').update({
+            user_id: userId
+          }).eq('id', devicePlayer.id).select().maybeSingle()
+          if (updateError || !updated) {
+            return json({ error: 'Could not restore this device session' }, 409)
+          }
+          player = updated
+        }
+      }
       if (!player) return json({ error: 'Your saved player session could not be restored' }, 403)
       return json({ game, player, players: players ?? [] })
     }

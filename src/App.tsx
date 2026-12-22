@@ -202,7 +202,7 @@ function App() {
       await ensureAuth(true)
       const restored = await invoke<{ game: Game; player: Player; players: Player[] }>(
         'game-action',
-        { action: 'restore', game_id: initialState.game?.id }
+        { action: 'restore', game_id: initialState.game?.id, device_id: deviceId }
       )
       if (!active) return
       if (restored.player.status === 'left') {
@@ -226,7 +226,7 @@ function App() {
       setError(caught instanceof Error ? caught.message : 'Could not restore your game')
     })
     return () => { active = false }
-  }, [initialState, ensureAuth, invoke])
+  }, [initialState, ensureAuth, invoke, deviceId])
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
