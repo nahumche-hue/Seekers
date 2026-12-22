@@ -109,8 +109,18 @@ function App() {
 
   const ensureAuth = useCallback(async (forceRefresh = false) => {
     if (!supabase) throw new Error(setupError())
-    const { data } = await supabase.auth.getSession()
-    const session = data.session
+    let session
+    try {
+      const { data } = await supabase.auth.getSession()
+      session = data.session
+    } catch (caught) {
+      if (!/jwt|token/i.test(caught instanceof Error ? caught.message : '')) throw caught
+      const { error: signOutError } = await supabase.auth.signOut({ scope: 'local' })
+      if (signOutError) throw signOutError
+      const { error: authError } = await supabase.auth.signInAnonymously()
+      if (authError) throw authError
+      return
+    }
     if (!forceRefresh && session && (session.expires_at ?? 0) * 1000 > Date.now() + 30_000) return
     const { data: refreshed, error: refreshError } = await supabase.auth.refreshSession()
     if (!refreshError && refreshed.session) return
