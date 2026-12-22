@@ -101,7 +101,9 @@ Deno.serve(async (request) => {
         }
       }
       if (!player) return json({ error: 'Your saved player session could not be restored' }, 403)
-      return json({ game, player, players: players ?? [] })
+      const { data: ammo } = await supabase.from('ammo_packages').select('id,lat,lng')
+        .eq('game_id', body.game_id).is('claimed_by', null)
+      return json({ game, player, players: players ?? [], ammo: ammo ?? [] })
     }
 
     if (body.action === 'create') {

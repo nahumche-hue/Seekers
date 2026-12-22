@@ -130,63 +130,6 @@ function App() {
     return signedIn.session?.user.id ?? null
   }, [])
 
-  const refreshGame = useCallback(async (gameId: string) => {
-    if (!supabase) return
-    await ensureAuth()
-    const { data, error: queryError } = await supabase
-      .from('games')
-      .select('*')
-      .eq('id', gameId)
-      .maybeSingle()
-    if (queryError) setError(queryError.message)
-    else if (data) setGame(data as Game)
-  }, [ensureAuth])
-
-  const refreshPlayers = useCallback(async (gameId: string) => {
-    if (!supabase) return
-    await ensureAuth()
-    const { data, error: queryError } = await supabase
-      .from('game_players')
-      .select('*')
-      .eq('game_id', gameId)
-      .order('joined_at')
-    if (queryError) setError(queryError.message)
-    else {
-      const next = (data ?? []) as Player[]
-      setPlayers(next)
-      setPlayer((current) => next.find((item) => item.id === current?.id) ?? current)
-    }
-  }, [ensureAuth])
-
-  const refreshAmmo = useCallback(async (gameId: string) => {
-    if (!supabase) return
-    await ensureAuth()
-    const { data, error: queryError } = await supabase
-      .from('ammo_packages')
-      .select('id,lat,lng')
-      .eq('game_id', gameId)
-      .is('claimed_by', null)
-    if (queryError) setError(queryError.message)
-    else setAmmoPackages((data ?? []) as Array<{ id: string; lat: number; lng: number }>)
-  }, [ensureAuth])
-
-  useEffect(() => {
-    const handleOnline = () => {
-      setNetworkStatus('online')
-      if (game && mode === 'server') {
-        void refreshGame(game.id)
-        void refreshPlayers(game.id)
-      }
-    }
-    const handleOffline = () => setNetworkStatus('offline')
-    window.addEventListener('online', handleOnline)
-    window.addEventListener('offline', handleOffline)
-    return () => {
-      window.removeEventListener('online', handleOnline)
-      window.removeEventListener('offline', handleOffline)
-    }
-  }, [game, mode, refreshGame, refreshPlayers])
-
   const invoke = useCallback(async <T,>(name: string, body: object): Promise<T> => {
     if (!supabase) throw new Error(setupError())
     for (let attempt = 0; attempt < 3; attempt += 1) {
@@ -234,6 +177,50 @@ function App() {
     }
     throw new Error('Server request failed')
   }, [ensureAuth])
+
+  const refreshGame = useCallback(async (gameId: string) => {
+    const restored = await invoke<{ game: Game }>('game-action', {
+      action: 'restore',
+      game_id: gameId,
+      device_id: deviceId
+    })
+    setGame(restored.game)
+  }, [deviceId, invoke])
+
+  const refreshPlayers = useCallback(async (gameId: string) => {
+    const restored = await invoke<{ players: Player[] }>('game-action', {
+      action: 'restore',
+      game_id: gameId,
+      device_id: deviceId
+    })
+    setPlayers(restored.players)
+    setPlayer((current) => restored.players.find((item) => item.id === current?.id) ?? current)
+  }, [deviceId, invoke])
+
+  const refreshAmmo = useCallback(async (gameId: string) => {
+    const restored = await invoke<{ ammo: Array<{ id: string; lat: number; lng: number }> }>(
+      'game-action',
+      { action: 'restore', game_id: gameId, device_id: deviceId }
+    )
+    setAmmoPackages(restored.ammo)
+  }, [deviceId, invoke])
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setNetworkStatus('online')
+      if (game && mode === 'server') {
+        void refreshGame(game.id)
+        void refreshPlayers(game.id)
+      }
+    }
+    const handleOffline = () => setNetworkStatus('offline')
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [game, mode, refreshGame, refreshPlayers])
 
   useEffect(() => {
     if (!initialState?.game || initialState.mode !== 'server' || initialState.screen === 'home' || !supabase) return
