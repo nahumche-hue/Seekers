@@ -90,23 +90,6 @@ function App() {
     writePersistedState({ screen, mode, game, player, players, code, name, position })
   }, [screen, mode, game, player, players, code, name, position])
 
-  useEffect(() => {
-    const handleOnline = () => {
-      setNetworkStatus('online')
-      if (game && mode === 'server') {
-        void refreshGame(game.id)
-        void refreshPlayers(game.id)
-      }
-    }
-    const handleOffline = () => setNetworkStatus('offline')
-    window.addEventListener('online', handleOnline)
-    window.addEventListener('offline', handleOffline)
-    return () => {
-      window.removeEventListener('online', handleOnline)
-      window.removeEventListener('offline', handleOffline)
-    }
-  }, [game, mode])
-
   const ensureAuth = useCallback(async (forceRefresh = false) => {
     if (!supabase) throw new Error(setupError())
     let session: { expires_at?: number; user: { id: string } } | null = null
@@ -146,6 +129,63 @@ function App() {
     }
     return signedIn.session?.user.id ?? null
   }, [])
+
+  const refreshGame = useCallback(async (gameId: string) => {
+    if (!supabase) return
+    await ensureAuth()
+    const { data, error: queryError } = await supabase
+      .from('games')
+      .select('*')
+      .eq('id', gameId)
+      .maybeSingle()
+    if (queryError) setError(queryError.message)
+    else if (data) setGame(data as Game)
+  }, [ensureAuth])
+
+  const refreshPlayers = useCallback(async (gameId: string) => {
+    if (!supabase) return
+    await ensureAuth()
+    const { data, error: queryError } = await supabase
+      .from('game_players')
+      .select('*')
+      .eq('game_id', gameId)
+      .order('joined_at')
+    if (queryError) setError(queryError.message)
+    else {
+      const next = (data ?? []) as Player[]
+      setPlayers(next)
+      setPlayer((current) => next.find((item) => item.id === current?.id) ?? current)
+    }
+  }, [ensureAuth])
+
+  const refreshAmmo = useCallback(async (gameId: string) => {
+    if (!supabase) return
+    await ensureAuth()
+    const { data, error: queryError } = await supabase
+      .from('ammo_packages')
+      .select('id,lat,lng')
+      .eq('game_id', gameId)
+      .is('claimed_by', null)
+    if (queryError) setError(queryError.message)
+    else setAmmoPackages((data ?? []) as Array<{ id: string; lat: number; lng: number }>)
+  }, [ensureAuth])
+
+  useEffect(() => {
+    const handleOnline = () => {
+      setNetworkStatus('online')
+      if (game && mode === 'server') {
+        void refreshGame(game.id)
+        void refreshPlayers(game.id)
+      }
+    }
+    const handleOffline = () => setNetworkStatus('offline')
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [game, mode, refreshGame, refreshPlayers])
 
   const invoke = useCallback(async <T,>(name: string, body: object): Promise<T> => {
     if (!supabase) throw new Error(setupError())
@@ -258,7 +298,7 @@ function App() {
       })
       .subscribe()
     return () => { void client.removeChannel(channel) }
-  }, [game, mode])
+  }, [game, mode, refreshPlayers])
 
   useEffect(() => {
     if (!game || mode !== 'server' || screen !== 'lobby' || !supabase) return
@@ -266,18 +306,7 @@ function App() {
     refresh()
     const interval = window.setInterval(refresh, 3_000)
     return () => window.clearInterval(interval)
-  }, [game, mode, screen])
-  async function refreshGame(gameId: string) {
-    if (!supabase) return
-    const { data, error: queryError } = await supabase
-      .from('games')
-      .select('*')
-      .eq('id', gameId)
-      .maybeSingle()
-    if (queryError) setError(queryError.message)
-    else if (data) setGame(data as Game)
-  }
-
+  }, [game, mode, screen, refreshPlayers])
   useEffect(() => {
     if (game?.status === 'active' && screen === 'lobby') setScreen('play')
     if (game?.status === 'finished') setScreen('summary')
@@ -305,40 +334,13 @@ function App() {
       })
     }
     sendLocation()
-  }, [game, mode, position, readCurrentPosition, invoke])
+  }, [game, mode, position, readCurrentPosition, invoke, refreshAmmo, refreshPlayers])
 
   useEffect(() => {
     return () => {
       if (watchId.current !== null) navigator.geolocation.clearWatch(watchId.current)
     }
   }, [])
-
-  async function refreshPlayers(gameId: string) {
-    if (!supabase) return
-    const { data, error: queryError } = await supabase
-      .from('game_players')
-      .select('*')
-      .eq('game_id', gameId)
-      .order('joined_at')
-    if (queryError) setError(queryError.message)
-    else {
-      const next = (data ?? []) as Player[]
-      setPlayers(next)
-      setPlayer((current) => next.find((item) => item.id === current?.id) ?? current)
-    }
-
-  }
-
-  async function refreshAmmo(gameId: string) {
-    if (!supabase) return
-    const { data, error: queryError } = await supabase
-      .from('ammo_packages')
-      .select('id,lat,lng')
-      .eq('game_id', gameId)
-      .is('claimed_by', null)
-    if (queryError) setError(queryError.message)
-    else setAmmoPackages((data ?? []) as Array<{ id: string; lat: number; lng: number }>)
-  }
 
   async function createServerGame() {
     setError('')
