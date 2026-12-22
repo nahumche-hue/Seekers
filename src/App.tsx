@@ -124,7 +124,7 @@ function App() {
     if (!initialState?.game || initialState.mode !== 'server' || initialState.screen === 'home' || !supabase) return
     let active = true
     void (async () => {
-      await ensureAuth()
+      await ensureAuth(true)
       const session = await supabase.auth.getSession()
       const userId = session.data.session?.user.id
       if (!userId) throw new Error('Your temporary game session is unavailable')
